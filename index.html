@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>STACK</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600&display=swap');
+
+body{
+  margin:0; background:black; color:white; font-family:'Orbitron', Arial, sans-serif; overflow:hidden; text-align:center;
+}
+canvas{ display:none; margin:0 auto; background:black; }
+.screen{ position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.hidden{ display:none; }
+
+.circle-buttons{ display:flex; gap:30px; margin-top:30px; }
+.circle{
+  width:80px; height:80px; border-radius:50%; background:#111; border:2px solid white;
+  display:flex; align-items:center; justify-content:center; font-size:32px; cursor:pointer;
+  box-shadow:0 0 25px rgba(255,255,255,.5); transition:.2s;
+}
+.circle:hover{ transform:scale(1.15); }
+
+button{
+  margin:6px; padding:10px 16px; font-size:13px; cursor:pointer;
+  background:#111; color:white; border:1px solid white;
+}
+button.selected{ background:lime; color:black; }
+button.select{ background:#222; }
+
+#hud{ position:absolute; top:8px; width:100%; font-size:14px; }
+</style>
+</head>
+<body>
+
+<!-- HOME -->
+<div id="home" class="screen">
+  <h1 style="letter-spacing:6px">STACK</h1>
+  <div class="circle-buttons">
+    <div class="circle" onclick="openSettings()">⚙️</div>
+    <div class="circle" onclick="startGame()">▶</div>
+    <div class="circle" onclick="openShop()">🛒</div>
+  </div>
+</div>
+
+<!-- SETTINGS -->
+<div id="settings" class="screen hidden">
+  <h2>SETTINGS</h2>
+  <p><b>TOP 10 SCORES</b></p>
+  <ol id="scoreList"></ol>
+  <button onclick="()">v1.2</button>
+  <p id="sfxStatus"></p>
+  <p style="margin-top:20px">Game made by <b>Vewerty Ploik</b></p>
+  <button onclick="goHome()">BACK</button>
+</div>
+
+<!-- SHOP -->
+<div id="shop" class="screen hidden">
+  <h2>SHOP</h2>
+  <p>COINS: <span id="coins">0</span></p>
+
+  <h3>BACKGROUNDS</h3>
+  <div id="bgShop"></div>
+
+  <h3>BLOCKS</h3>
+  <div id="blockShop"></div>
+
+  <hr>
+  <button onclick="claimGift()">🎁 GIFT</button>
+  <div id="giftTimer"></div>
+  <button onclick="goHome()">BACK</button>
+</div>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  SCORE <span id="score">0</span> | HIGH <span id="high">0</span> | COINS <span id="coinsHud">0</span>
+</div>
+
+<canvas id="game" width="360" height="500"></canvas>
+
+<script>
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+
+/* DATA */
+let coins=+localStorage.getItem('coins')||0;
+let bgColor=localStorage.getItem('bgColor')||'black';
+let blockColor=localStorage.getItem('blockColor')||'lightblue';
+let ownedBG=JSON.parse(localStorage.getItem('ownedBG')||'["Black"]');
+let ownedBlocks=JSON.parse(localStorage.getItem('ownedBlocks')||'["Light Blue"]');
+let selectedBG=localStorage.getItem('selectedBG')||'Black';
+let selectedBlock=localStorage.getItem('selectedBlock')||'Light Blue';
+let highs=JSON.parse(localStorage.getItem('highScores')||'[]');
+let sfxOn=localStorage.getItem('sfx')!=='off';
+
+/* GAME */
+let score=0, blockW=200, blockH=20, blockX=80, blockY=460, speed=2, dir=1, stack=[], camOffset=0;
+
+const placeSound=new Audio('data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=');
+
+function showScreen(id){ ['home','settings','shop'].forEach(s=>document.getElementById(s).classList.add('hidden')); document.getElementById(id).classList.remove('hidden'); }
+
+function startGame(){
+  score=0; blockW=200; blockX=80; blockY=460; stack=[]; camOffset=0;
+  canvas.style.display='block'; document.getElementById('hud').classList.remove('hidden');
+  document.getElementById('home').classList.add('hidden');
+  updateHUD();
+}
+
+function goHome(){ canvas.style.display='none'; document.getElementById('hud').classList.add('hidden'); showScreen('home'); }
+function openShop(){ showScreen('shop'); updateShop(); }
+function openSettings(){ showScreen('settings'); updateSettings(); }
+
+function draw(){
+  ctx.fillStyle=bgColor; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.save(); ctx.translate(0,camOffset);
+  ctx.shadowColor=blockColor; ctx.shadowBlur=18;
+  ctx.fillStyle=blockColor; ctx.strokeStyle='white'; ctx.lineWidth=2;
+
+  stack.forEach(b=>{ ctx.fillRect(b.x,b.y, b.w, blockH); ctx.strokeRect(b.x,b.y,b.w,blockH); });
+  ctx.fillRect(blockX,blockY,blockW,blockH); ctx.strokeRect(blockX,blockY,blockW,blockH);
+  ctx.restore(); ctx.shadowBlur=0;
+}
+
+function update(){
+  blockX+=speed*dir;
+  if(blockX<=0||blockX+blockW>=canvas.width) dir*=-1;
+  if(blockY+camOffset<150) camOffset+=blockH;
+}
+
+function loop(){ if(canvas.style.display==='block'){ update(); draw(); } requestAnimationFrame(loop); }
+
+canvas.addEventListener('click',placeBlock);
+document.addEventListener('keydown',e=>{ if(e.code==='Space') placeBlock(); });
+
+function placeBlock(){
+  if(sfxOn){ placeSound.currentTime=0; placeSound.play(); }
+  if(stack.length){ const p=stack[stack.length-1]; const o=Math.min(blockX+blockW,p.x+p.w)-Math.max(blockX,p.x); if(o<=0) return gameOver(); blockW=o; blockX=Math.max(blockX,p.x); }
+  stack.push({x:blockX,y:blockY,w:blockW}); blockY-=blockH; score++;
+  if(score%10===0){ coins++; localStorage.setItem('coins',coins); }
+  updateHUD();
+}
+
+function gameOver(){ highs.push(score); highs.sort((a,b)=>b-a); highs=highs.slice(0,10); localStorage.setItem('highScores',JSON.stringify(highs)); alert('GAME OVER'); goHome(); }
+
+function updateHUD(){ document.getElementById('score').textContent=score; document.getElementById('high').textContent=highs[0]||0; document.getElementById('coinsHud').textContent=coins; }
+
+/* SETTINGS */
+function updateSettings(){ const l=document.getElementById('scoreList'); l.innerHTML=''; highs.forEach(s=>{ const li=document.createElement('li'); li.textContent=s; l.appendChild(li); }); document.getElementById('sfxStatus').textContent='Last Updated Dec 14 2025'+(sfxOn?'':''); }
+function toggleSFX(){ sfxOn=!sfxOn; localStorage.setItem('sfx',sfxOn?'on':'off'); updateSettings(); }
+
+/* SHOP */
+const bgItems=[{name:'Black',color:'black',price:0},{name:'Dark Gray',color:'#222',price:10},{name:'Purple',color:'#402060',price:30}];
+const blockItems=[{name:'Light Blue',color:'lightblue',price:0},{name:'Red',color:'red',price:10},{name:'Green',color:'lime',price:30}];
+
+function updateShop(){ document.getElementById('coins').textContent=coins; buildShop('bgShop',bgItems,'bg'); buildShop('blockShop',blockItems,'block'); }
+
+function buildShop(id,items,type){ const div=document.getElementById(id); div.innerHTML=''; items.forEach(i=>{
+  const owned=(type==='bg'?ownedBG:ownedBlocks).includes(i.name);
+  const selected=(type==='bg'?selectedBG:selectedBlock)===i.name;
+  const btn=document.createElement('button');
+  btn.textContent=selected?'SELECTED':owned?'SELECT':'BUY '+i.price;
+  btn.className=selected?'selected':'select';
+  btn.onclick=()=>selectItem(i,type);
+  const label=document.createElement('span'); label.textContent=i.name+' '; div.appendChild(label); div.appendChild(btn); div.appendChild(document.createElement('br'));
+}); }
+
+function selectItem(i,type){
+  if(type==='bg'){
+    if(!ownedBG.includes(i.name)){ if(coins<i.price) return alert('Not enough coins'); coins-=i.price; ownedBG.push(i.name); }
+    selectedBG=i.name; bgColor=i.color;
+    localStorage.setItem('ownedBG',JSON.stringify(ownedBG)); localStorage.setItem('selectedBG',selectedBG); localStorage.setItem('bgColor',bgColor);
+  } else {
+    if(!ownedBlocks.includes(i.name)){ if(coins<i.price) return alert('Not enough coins'); coins-=i.price; ownedBlocks.push(i.name); }
+    selectedBlock=i.name; blockColor=i.color;
+    localStorage.setItem('ownedBlocks',JSON.stringify(ownedBlocks)); localStorage.setItem('selectedBlock',selectedBlock); localStorage.setItem('blockColor',blockColor);
+  }
+  localStorage.setItem('coins',coins); updateShop();
+}
+
+/* GIFT */
+const GIFT=2*60*60*1000;
+function claimGift(){ const last=+localStorage.getItem('lastGift')||0; const now=Date.now(); if(now-last<GIFT) return alert('Gift not ready'); const g=10+Math.floor(Math.random()*11); coins+=g; localStorage.setItem('coins',coins); localStorage.setItem('lastGift',now); updateShop(); alert('+'+g+' COINS'); }
+function updateGiftTimer(){ const last=+localStorage.getItem('lastGift')||0; const r=GIFT-(Date.now()-last); document.getElementById('giftTimer').textContent=r<=0?'GIFT READY':`NEXT GIFT IN ${Math.floor(r/60000)}M`; }
+setInterval(updateGiftTimer,1000);
+
+loop();
+</script>
+</body>
+</html>
